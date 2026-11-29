@@ -95,6 +95,12 @@ describe('transfer request idempotency', () => {
 
 
 describe('transfer review request rate limit', () => {
+  beforeEach(() => {
+    global.transferHandler = undefined;
+    global.transferLimit = undefined;
+    jest.isolateModules(() => require('../src/routes/transactions'));
+  });
+
   test('blocks the 31st request from the same client within the window', () => {
     const next = jest.fn();
     const makeRes = () => ({

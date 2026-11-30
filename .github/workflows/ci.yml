@@ -40,3 +40,10 @@ jobs:
         working-directory: server
       - run: npm test -- --runInBand
         working-directory: server
+  docker-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build Docker image
+        run: docker build --pull --tag banking-fraud-detection:${{ github.sha }} .

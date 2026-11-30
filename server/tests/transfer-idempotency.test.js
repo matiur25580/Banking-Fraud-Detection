@@ -1,4 +1,4 @@
-jest.mock('express', () => ({ Router: () => ({ post: jest.fn((path, handler) => { global.transferHandler = handler; }), get: jest.fn() }) }));
+jest.mock('express', () => ({ Router: () => ({ post: jest.fn((path, ...handlers) => { global.transferLimit = handlers.length > 1 ? handlers[0] : null; global.transferHandler = handlers[handlers.length - 1]; }), get: jest.fn() }) }));
 jest.mock('axios', () => ({ get: jest.fn().mockRejectedValue(new Error('fraud service unavailable')) }));
 jest.mock('../src/models/Transaction', () => ({ create: jest.fn(), findOne: jest.fn(), find: jest.fn() }));
 
@@ -31,6 +31,7 @@ describe('transfer request idempotency', () => {
     Tx.findOne.mockReset();
     Tx.findOne.mockResolvedValue(null);
     global.transferHandler = undefined;
+    global.transferLimit = undefined;
     jest.isolateModules(() => require('../src/routes/transactions'));
   });
 
@@ -89,5 +90,32 @@ describe('transfer request idempotency', () => {
     const res = response();
     await global.transferHandler(request('bad key'), res);
     expect(res.statusCode).toBe(400);
+  });
+});
+
+
+describe('transfer review request rate limit', () => {
+  beforeEach(() => {
+    global.transferHandler = undefined;
+    global.transferLimit = undefined;
+    jest.isolateModules(() => require('../src/routes/transactions'));
+  });
+
+  test('blocks the 31st request from the same client within the window', () => {
+    const next = jest.fn();
+    const makeRes = () => ({
+      headers: {}, statusCode: 200, body: undefined,
+      set(name, value) { this.headers[name] = value; return this; },
+      status(code) { this.statusCode = code; return this; },
+      json(body) { this.body = body; return this; }
+    });
+    const req = { ip: '203.0.113.55', socket: { remoteAddress: '203.0.113.55' } };
+    for (let i = 0; i < 30; i += 1) global.transferLimit(req, makeRes(), next);
+    const blocked = makeRes();
+    global.transferLimit(req, blocked, next);
+    expect(next).toHaveBeenCalledTimes(30);
+    expect(blocked.statusCode).toBe(429);
+    expect(blocked.body).toEqual({ error: 'Too many transfer requests. Try again in 15 minutes.' });
+    expect(blocked.headers['Retry-After']).toBeDefined();
   });
 });

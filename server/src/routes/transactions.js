@@ -2,11 +2,19 @@ const express = require('express');
 const { createHash } = require('crypto');
 const axios = require('axios');
 const Tx = require('../models/Transaction');
+const { rateLimit } = require('../middleware/rateLimit');
 const router = express.Router();
+
+// Bound review-request creation so authenticated clients cannot flood the queue or fraud scorer.
+const transferRequestLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: 'Too many transfer requests. Try again in 15 minutes.'
+});
 
 // This prototype records a transfer request only. It does not move funds or debit an account.
 // Records a transfer intent for fraud review; this prototype deliberately does not move account funds.
-router.post('/transfer', async (req, res) => {
+router.post('/transfer', transferRequestLimit, async (req, res) => {
   try {
     const rawAmount = req.body && req.body.amount;
     const amountText = typeof rawAmount === 'number'

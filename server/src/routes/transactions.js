@@ -3,6 +3,7 @@ const { createHash } = require('crypto');
 const axios = require('axios');
 const Tx = require('../models/Transaction');
 const { rateLimit } = require('../middleware/rateLimit');
+const { recordSecurityEvent, hashSubject } = require('../security/audit');
 const router = express.Router();
 
 // Bound review-request creation so authenticated clients cannot flood the queue or fraud scorer.
@@ -68,6 +69,13 @@ router.post('/transfer', transferRequestLimit, async (req, res) => {
       status,
       ...(idempotencyKey ? { idempotencyKey, requestFingerprint } : {})
     });
+    await recordSecurityEvent(req, {
+      actorUserId: req.user.id,
+      action: 'transaction.transfer_review',
+      outcome: 'success',
+      subjectHash: hashSubject(recipient),
+      details: { transactionId: String(tx._id), amount, status, fundsMoved: false }
+    });
     return res.status(202).json({
       msg: 'Transfer request recorded for review. No funds have been moved.',
       tx
@@ -87,6 +95,16 @@ router.post('/transfer', transferRequestLimit, async (req, res) => {
       } catch (lookupError) {
         return res.status(500).json({ error: 'Unable to verify transfer request status' });
       }
+    }
+    try {
+      await recordSecurityEvent(req, {
+        actorUserId: req.user && req.user.id,
+        action: 'transaction.transfer_review',
+        outcome: 'failure',
+        details: { reason: 'request_not_recorded', fundsMoved: false }
+      });
+    } catch {
+      // Preserve the original request failure if the audit sink is unavailable.
     }
     return res.status(500).json({ error: 'Unable to record transfer request' });
   }
